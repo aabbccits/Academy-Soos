@@ -1,0 +1,5 @@
+{
+  "name": "Remix: Academy Management SaaS",
+  "description": "A multi-tenant academy management platform for managing courses, students, and instructors.",
+  "requestFramePermissions": []
+}

@@ -1,0 +1,79 @@
+{
+  "entities": {
+    "Academy": {
+      "title": "Academy",
+      "description": "Represents an academy profile.",
+      "type": "object",
+      "properties": {
+        "academyName": { "type": "string" },
+        "email": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["academyName", "email"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Represents a course in an academy.",
+      "type": "object",
+      "properties": {
+        "courseName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseName"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Represents a student application.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "whatsappNumber": { "type": "string" },
+        "courseId": { "type": "string" },
+        "feeAmount": { "type": "number" },
+        "transactionId": { "type": "string" },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Rejected"] },
+        "appliedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "email", "courseId", "feeAmount", "transactionId"]
+    },
+    "BankSmsLog": {
+      "title": "BankSmsLog",
+      "description": "Represents a bank SMS log for verification.",
+      "type": "object",
+      "properties": {
+        "sender": { "type": "string" },
+        "messageBody": { "type": "string" },
+        "status": { "type": "string" },
+        "receivedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sender", "messageBody", "status"]
+    }
+  },
+  "firestore": {
+    "/Academies/{academyId}": {
+      "schema": { "$ref": "Academy" },
+      "description": "Academy profiles."
+    },
+    "/Academies/{academyId}/Active_Courses/{courseId}": {
+      "schema": { "$ref": "Course" },
+      "description": "Courses offered by the academy."
+    },
+    "/Academies/{academyId}/Pending_Students/{studentId}": {
+      "schema": { "$ref": "Student" },
+      "description": "Pending student applications."
+    },
+    "/Academies/{academyId}/Approved_Students/{studentId}": {
+      "schema": { "$ref": "Student" },
+      "description": "Approved student applications."
+    },
+    "/Academies/{academyId}/Rejected_Students/{studentId}": {
+      "schema": { "$ref": "Student" },
+      "description": "Rejected student applications."
+    },
+    "/Academies/{academyId}/Bank_SMS_Logs/{logId}": {
+      "schema": { "$ref": "BankSmsLog" },
+      "description": "Bank SMS logs for payment verification."
+    }
+  }
+}
