@@ -58,13 +58,13 @@ async function startServer() {
       }
 
       const logsRef = collection(db, 'Academies', academyId, 'Bank_SMS_Logs');
-      await addDoc(logsRef, {
+      const docRef = await addDoc(logsRef, {
         sender: sender || 'Unknown',
         messageBody: messageBody,
         status: 'Unclaimed',
         receivedAt: serverTimestamp()
       });
-      res.status(200).send({ success: true, message: 'SMS logged successfully' });
+      res.status(200).send({ success: true, message: 'SMS logged successfully', path: docRef.path });
     } catch (error: any) {
       console.error('Webhook Error:', error);
       res.status(500).send({ error: 'Internal Server Error' });
@@ -86,7 +86,7 @@ async function startServer() {
       }
 
       const studentsRef = collection(db, 'Academies', academyId, 'Pending_Students');
-      await addDoc(studentsRef, {
+      const docRef = await addDoc(studentsRef, {
         fullName: fullName.trim(),
         whatsappNumber: whatsappNumber.trim(),
         courseName: courseName.trim(),
@@ -98,7 +98,7 @@ async function startServer() {
         source: 'Google Form Webhook'
       });
 
-      res.status(200).send({ success: true, message: 'Admission logged successfully' });
+      res.status(200).send({ success: true, message: 'Admission logged successfully', path: docRef.path });
     } catch (error: any) {
       console.error('Admission Webhook Error:', error);
       res.status(500).send({ error: 'Internal Server Error' });
