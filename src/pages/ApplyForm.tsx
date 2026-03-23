@@ -80,6 +80,8 @@ export default function ApplyForm() {
     setIsSubmitting(true);
     setError('');
 
+    console.log("Submitting form to backend...", formData);
+
     try {
       const response = await fetch('https://academysoos-lig1pdgy.b4a.run/api/student/apply', {
         method: 'POST',
@@ -195,6 +197,7 @@ export default function ApplyForm() {
                 <input
                   type="text"
                   id="name"
+                  name="name"
                   required
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
@@ -210,6 +213,7 @@ export default function ApplyForm() {
                 <input
                   type="email"
                   id="email"
+                  name="email"
                   required
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
@@ -225,6 +229,7 @@ export default function ApplyForm() {
                 <input
                   type="tel"
                   id="whatsapp"
+                  name="whatsapp"
                   required
                   value={formData.whatsappNumber}
                   onChange={(e) => setFormData({ ...formData, whatsappNumber: e.target.value })}
@@ -240,6 +245,7 @@ export default function ApplyForm() {
                 </label>
                 <select
                   id="course"
+                  name="course"
                   required
                   value={formData.courseName}
                   onChange={(e) => setFormData({ ...formData, courseName: e.target.value })}
@@ -264,6 +270,7 @@ export default function ApplyForm() {
                 <input
                   type="number"
                   id="fee"
+                  name="fee"
                   required
                   min="0"
                   value={formData.feeAmount}
@@ -280,6 +287,7 @@ export default function ApplyForm() {
                 <input
                   type="text"
                   id="tid"
+                  name="tid"
                   required
                   value={formData.transactionId}
                   onChange={(e) => setFormData({ ...formData, transactionId: e.target.value })}

@@ -32,9 +32,36 @@ export default function Register() {
       <form onSubmit={handleSubmit} className="bg-white p-8 rounded-xl shadow-md w-96">
         <h2 className="text-2xl font-bold mb-6">Register</h2>
         {error && <p className="text-red-500 mb-4 text-sm">{error}</p>}
-        <input type="text" placeholder="Academy Name" value={academyName} onChange={(e) => setAcademyName(e.target.value)} className="w-full p-2 mb-4 border rounded" required />
-        <input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full p-2 mb-4 border rounded" required />
-        <input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full p-2 mb-4 border rounded" required />
+        <input 
+          id="academyName"
+          name="academyName"
+          type="text" 
+          placeholder="Academy Name" 
+          value={academyName} 
+          onChange={(e) => setAcademyName(e.target.value)} 
+          className="w-full p-2 mb-4 border rounded" 
+          required 
+        />
+        <input 
+          id="email"
+          name="email"
+          type="email" 
+          placeholder="Email" 
+          value={email} 
+          onChange={(e) => setEmail(e.target.value)} 
+          className="w-full p-2 mb-4 border rounded" 
+          required 
+        />
+        <input 
+          id="password"
+          name="password"
+          type="password" 
+          placeholder="Password" 
+          value={password} 
+          onChange={(e) => setPassword(e.target.value)} 
+          className="w-full p-2 mb-4 border rounded" 
+          required 
+        />
         <button type="submit" className="w-full bg-blue-600 text-white p-2 rounded mb-4 hover:bg-blue-700 transition-colors">Create Account</button>
         <p className="text-center text-sm text-gray-600">
           Already have an account? <Link to="/login" className="text-blue-600 hover:underline">Login</Link>

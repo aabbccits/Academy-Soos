@@ -592,6 +592,8 @@ export default function Dashboard() {
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-2">Google Apps Script Web App URL</label>
                   <input 
+                    id="appsScriptUrl"
+                    name="appsScriptUrl"
                     type="url" 
                     value={appsScriptUrl}
                     onChange={(e) => setAppsScriptUrl(e.target.value)}
@@ -605,6 +607,8 @@ export default function Dashboard() {
                   <div>
                     <label className="block text-sm font-bold text-slate-700 mb-2">Welcome Message</label>
                     <textarea 
+                      id="welcomeMessage"
+                      name="welcomeMessage"
                       value={welcomeMessage}
                       onChange={(e) => setWelcomeMessage(e.target.value)}
                       rows={4}
@@ -615,6 +619,8 @@ export default function Dashboard() {
                   <div>
                     <label className="block text-sm font-bold text-slate-700 mb-2">Class/Group Link</label>
                     <input 
+                      id="classLink"
+                      name="classLink"
                       type="url" 
                       value={classLink}
                       onChange={(e) => setClassLink(e.target.value)}
@@ -627,6 +633,8 @@ export default function Dashboard() {
                   <div className="pt-4 border-t border-slate-200">
                     <label className="block text-sm font-bold text-slate-700 mb-2">Google Sheet ID (For Manual Sync)</label>
                     <input 
+                      id="googleSheetId"
+                      name="googleSheetId"
                       type="text" 
                       value={googleSheetId}
                       onChange={(e) => setGoogleSheetId(e.target.value)}

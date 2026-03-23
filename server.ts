@@ -147,7 +147,7 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(cors());
+  app.use(cors({ origin: '*', methods: ['GET', 'POST', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization'] }));
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
 
@@ -431,6 +431,7 @@ async function startServer() {
 
   // New Endpoint: Form Submission & Race Condition Fix
   app.post('/api/student/apply', async (req, res) => {
+    console.log("--- NEW STUDENT APPLICATION RECEIVED ---", req.body);
     try {
       const { academyId, name, email, whatsappNumber, courseName, feeAmount, transactionId } = req.body;
 
