@@ -3,23 +3,25 @@ service cloud.firestore {
   match /databases/{database}/documents {
     // Academies collection and all its subcollections
     match /Academies/{academyId} {
-      // Allow everyone to read the academy profile (for the admission form)
-      allow read: if true;
+      // The owner of the academy has full access to their main document
+      allow read, write: if request.auth != null && request.auth.uid == academyId;
       
-      // The owner of the academy has full access to their data
-      allow write: if request.auth != null && request.auth.uid == academyId;
-      
-      // Sub-collections nested under the academy
+      // Default deny for all sub-collections, except for the owner
       match /{allSubcollections=**} {
         allow read, write: if request.auth != null && request.auth.uid == academyId;
       }
 
-      // Public access for students (Apply Form)
-      // These rules allow anyone to read courses and submit applications
+      // PUBLIC READ: Allow unauthenticated public 'read' access to courses
+      match /Class_Settings/{settingId} {
+        allow read: if true;
+      }
+      
+      // I am also keeping Active_Courses public because your dashboard saves courses here
       match /Active_Courses/{courseId} {
         allow read: if true;
       }
       
+      // PUBLIC WRITE: Allow unauthenticated public 'create' access for applications
       match /Pending_Students/{studentId} {
         allow create: if true;
       }

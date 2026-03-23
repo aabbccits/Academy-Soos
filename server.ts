@@ -171,9 +171,7 @@ async function startServer() {
     try {
       console.log('--- WEBHOOK RECEIVED ---');
       console.log('Method:', req.method);
-      console.log('Headers:', req.headers);
       console.log('Body:', req.body);
-      console.log('Query:', req.query);
       
       const academyId = req.body.academyId || req.query.academyId;
       const sender = req.body.sender || req.query.sender || req.body.title || req.query.title || req.body.from || req.query.from || 'Unknown';
@@ -187,17 +185,124 @@ async function startServer() {
         return res.status(400).send({ error: 'Missing academyId or messageBody' });
       }
 
-      const logsRef = collection(db, 'Academies', academyId, 'Bank_SMS_Logs');
-      const docRef = await addDoc(logsRef, {
-        sender: sender || 'Unknown',
-        messageBody: messageBody,
-        status: 'Unclaimed',
-        receivedAt: serverTimestamp()
-      });
-      res.status(200).send({ success: true, message: 'SMS logged successfully', path: docRef.path });
+      const sanitize = (str: string) => str.replace(/[\s\-,]/g, '').toLowerCase();
+      const sanitizedMessage = sanitize(messageBody);
+
+      // 1. Fetch all pending students
+      const pendingRef = collection(db, 'Academies', academyId, 'Pending_Students');
+      const pendingSnapshot = await getDocs(pendingRef);
       
-      // Trigger auto-verification asynchronously
-      runAutoVerification(academyId).catch(console.error);
+      let matchedStudent: any = null;
+      let matchedStudentDoc: any = null;
+
+      // 2. Check if the SMS contains any pending student's TID
+      for (const docSnap of pendingSnapshot.docs) {
+        const student = docSnap.data();
+        const studentTID = sanitize(student.transactionId || '');
+        
+        if (studentTID && sanitizedMessage.includes(studentTID)) {
+          // Check if this TID is already in Approved_Students to prevent duplicates
+          const approvedRef = collection(db, 'Academies', academyId, 'Approved_Students');
+          const approvedSnapshot = await getDocs(approvedRef);
+          let alreadyApproved = false;
+          
+          approvedSnapshot.forEach(appDoc => {
+            const appData = appDoc.data();
+            if (sanitize(appData.transactionId || '') === studentTID) {
+              alreadyApproved = true;
+            }
+          });
+
+          if (!alreadyApproved) {
+            matchedStudent = student;
+            matchedStudentDoc = docSnap;
+            break; // Found our match
+          }
+        }
+      }
+
+      const logsRef = collection(db, 'Academies', academyId, 'Bank_SMS_Logs');
+      const batch = writeBatch(db);
+
+      if (matchedStudent) {
+        console.log(`[Webhook Auto-Approve] Match found for TID: ${matchedStudent.transactionId}`);
+        
+        // 1. Save SMS as Claimed
+        const smsDocRef = doc(logsRef);
+        batch.set(smsDocRef, {
+          sender: sender || 'Unknown',
+          messageBody: messageBody,
+          status: `Claimed by ${matchedStudent.fullName}`,
+          receivedAt: serverTimestamp()
+        });
+
+        // 2. Move student to Approved_Students
+        const admissionId = `ADM-${Math.floor(1000 + Math.random() * 9000)}`;
+        const approvedRef = doc(collection(db, 'Academies', academyId, 'Approved_Students'));
+        batch.set(approvedRef, {
+          ...matchedStudent,
+          status: 'Approved',
+          admissionId,
+          approvedAt: serverTimestamp(),
+          matchedLogId: smsDocRef.id
+        });
+
+        // 3. Delete from Pending_Students
+        batch.delete(matchedStudentDoc.ref);
+
+        await batch.commit();
+        console.log(`[Webhook Auto-Approve] Successfully approved ${matchedStudent.fullName}`);
+        
+        res.status(200).send({ 
+          success: true, 
+          message: 'SMS logged and student auto-approved successfully', 
+          path: smsDocRef.path,
+          autoApproved: true,
+          studentName: matchedStudent.fullName
+        });
+
+        // Try to send email asynchronously
+        try {
+          const settingsRef = doc(db, 'Academies', academyId, 'Settings', 'General');
+          const settingsSnap = await getDoc(settingsRef);
+          if (settingsSnap.exists()) {
+            const settings = settingsSnap.data();
+            if (matchedStudent.email && settings.appsScriptUrl) {
+              fetch(settings.appsScriptUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'sendApprovalEmail',
+                  email: matchedStudent.email,
+                  fullName: matchedStudent.fullName,
+                  courseName: matchedStudent.courseName,
+                  welcomeMessage: settings.welcomeMessage || '',
+                  classLink: settings.classLink || ''
+                })
+              }).catch(e => console.error("Email send failed:", e));
+            }
+          }
+        } catch (e) {
+          console.error("Error fetching settings for email:", e);
+        }
+
+      } else {
+        // No match found, save as Unclaimed
+        console.log(`[Webhook Auto-Approve] No match found. Saving as Unclaimed.`);
+        const smsDocRef = await addDoc(logsRef, {
+          sender: sender || 'Unknown',
+          messageBody: messageBody,
+          status: 'Unclaimed',
+          receivedAt: serverTimestamp()
+        });
+        
+        res.status(200).send({ 
+          success: true, 
+          message: 'SMS logged as Unclaimed', 
+          path: smsDocRef.path,
+          autoApproved: false
+        });
+      }
     } catch (error: any) {
       console.error('Webhook Error:', error);
       res.status(500).send({ error: 'Internal Server Error' });
