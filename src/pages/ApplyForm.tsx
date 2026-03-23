@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { collection, getDocs, addDoc, serverTimestamp, query, orderBy, doc, getDoc } from 'firebase/firestore';
+import { collection, getDocs, serverTimestamp, query, orderBy, doc, getDoc } from 'firebase/firestore';
 import { db } from '../services/firebase';
 import { CheckCircle, AlertCircle, Loader2, Send } from 'lucide-react';
 
@@ -89,8 +89,8 @@ export default function ApplyForm() {
   };
 
   const sanitizeTID = (tid: string) => {
-    // Remove all spaces and hyphens, and convert to lowercase entirely
-    return tid.replace(/[\s\-]/g, '').toLowerCase();
+    // Remove all non-alphanumeric characters and convert to lowercase
+    return tid.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -108,19 +108,29 @@ export default function ApplyForm() {
       const sanitizedWhatsApp = sanitizeWhatsApp(formData.whatsappNumber);
       const sanitizedTID = sanitizeTID(formData.transactionId);
 
-      const studentData = {
+      const payload = {
+        academyId,
         name: formData.name.trim(),
-        fullName: formData.name.trim(), // Kept for backward compatibility with Dashboard
         email: formData.email.trim(),
         whatsappNumber: sanitizedWhatsApp,
         courseName: formData.courseName,
         feeAmount: Number(formData.feeAmount),
-        transactionId: sanitizedTID,
-        status: 'Pending',
-        appliedAt: serverTimestamp()
+        transactionId: sanitizedTID
       };
 
-      await addDoc(collection(db, 'Academies', academyId, 'Pending_Students'), studentData);
+      const response = await fetch('https://academysoos-knwnig6h.b4a.run/api/student/apply', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || 'Failed to submit application');
+      }
       
       setSuccess(true);
       setFormData({
@@ -134,7 +144,9 @@ export default function ApplyForm() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
       console.error("Submission error:", err);
-      setError('Failed to submit. Please check your internet and try again.');
+      const errorMessage = err.message || 'Failed to submit. Please check your internet and try again.';
+      setError(errorMessage);
+      alert(errorMessage);
     } finally {
       setIsSubmitting(false);
     }

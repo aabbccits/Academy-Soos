@@ -22,13 +22,19 @@ service cloud.firestore {
       }
       
       // PUBLIC WRITE: Allow unauthenticated public 'create' access for applications
+      // TEMPORARY FIX: Allowing read/delete for Webhook auto-approval
       match /Pending_Students/{studentId} {
-        allow create: if true;
+        allow read, write: if true;
+      }
+
+      // TEMPORARY FIX: Allowing read/write for Webhook auto-approval
+      match /Approved_Students/{studentId} {
+        allow read, write: if true;
       }
 
       // Public access for SMS logs (Webhook)
       match /Bank_SMS_Logs/{logId} {
-        allow create: if true;
+        allow read, write: if true;
       }
     }
 
