@@ -3,7 +3,7 @@ import cors from 'cors';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { initializeApp } from 'firebase/app';
-import { getFirestore, collection, addDoc, serverTimestamp, doc } from 'firebase/firestore';
+import { getFirestore, collection, addDoc, serverTimestamp, doc, getDocs, query, where, writeBatch, getDoc } from 'firebase/firestore';
 import fs from 'fs';
 
 // Read firebase config
@@ -12,6 +12,136 @@ const firebaseConfig = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'fire
 // Initialize Firebase Client SDK
 const appFirebase = initializeApp(firebaseConfig);
 const db = getFirestore(appFirebase, firebaseConfig.firestoreDatabaseId);
+
+// Auto-verification engine
+async function runAutoVerification(academyId: string) {
+  try {
+    console.log(`[Auto-Verification] Starting for academy: ${academyId}`);
+    
+    // 1. Fetch all pending students
+    const pendingRef = collection(db, 'Academies', academyId, 'Pending_Students');
+    const pendingSnapshot = await getDocs(pendingRef);
+    if (pendingSnapshot.empty) {
+      console.log(`[Auto-Verification] No pending students found.`);
+      return;
+    }
+    
+    // 2. Fetch all unclaimed SMS logs
+    const smsRef = collection(db, 'Academies', academyId, 'Bank_SMS_Logs');
+    const unclaimedQuery = query(smsRef, where('status', '==', 'Unclaimed'));
+    const smsSnapshot = await getDocs(unclaimedQuery);
+    if (smsSnapshot.empty) {
+      console.log(`[Auto-Verification] No unclaimed SMS logs found.`);
+      return;
+    }
+    
+    // 3. Fetch Academy settings for email
+    const settingsRef = doc(db, 'Academies', academyId, 'Settings', 'General');
+    const settingsSnap = await getDoc(settingsRef);
+    const settings = settingsSnap.exists() ? settingsSnap.data() : null;
+    
+    // 4. Fetch all approved students to check for duplicate transaction IDs
+    const approvedRef = collection(db, 'Academies', academyId, 'Approved_Students');
+    const approvedSnapshot = await getDocs(approvedRef);
+    const approvedTIDs = new Set<string>();
+    approvedSnapshot.forEach(doc => {
+      const data = doc.data();
+      if (data.transactionId) {
+        approvedTIDs.add(data.transactionId.replace(/[\s\-,]/g, '').toLowerCase());
+      }
+    });
+
+    const batch = writeBatch(db);
+    let matchCount = 0;
+    
+    const sanitize = (str: string) => str.replace(/[\s\-,]/g, '').toLowerCase();
+    
+    const unclaimedLogs = smsSnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const emailsToSend: any[] = [];
+
+    for (const studentDoc of pendingSnapshot.docs) {
+      const student = studentDoc.data();
+      const sanitizedTID = sanitize(student.transactionId || '');
+      if (!sanitizedTID) continue;
+      
+      // CRITICAL SECURITY CHECK: Ensure this transaction ID hasn't been used by an already approved student
+      if (approvedTIDs.has(sanitizedTID)) {
+        console.log(`[Auto-Verification] Transaction ID ${sanitizedTID} already used. Skipping student ${student.fullName}.`);
+        continue;
+      }
+
+      const matchedLogIndex = unclaimedLogs.findIndex((log: any) => sanitize(log.messageBody).includes(sanitizedTID));
+
+      if (matchedLogIndex > -1) {
+        const matchedLog = unclaimedLogs[matchedLogIndex];
+        matchCount++;
+        const admissionId = `ADM-${Math.floor(1000 + Math.random() * 9000)}`;
+
+        // 1. Create in Approved_Students
+        const newApprovedRef = doc(collection(db, 'Academies', academyId, 'Approved_Students'));
+        batch.set(newApprovedRef, {
+          ...student,
+          status: 'Approved',
+          admissionId,
+          approvedAt: serverTimestamp(),
+          matchedLogId: matchedLog.id
+        });
+
+        // Add to set to prevent duplicate approvals in the same run
+        approvedTIDs.add(sanitizedTID);
+
+        // 2. Delete from Pending_Students
+        batch.delete(studentDoc.ref);
+
+        // 3. Update Bank_SMS_Logs
+        const logDocRef = doc(db, 'Academies', academyId, 'Bank_SMS_Logs', matchedLog.id);
+        batch.update(logDocRef, {
+          status: `Claimed by ${student.fullName}`
+        });
+
+        unclaimedLogs.splice(matchedLogIndex, 1);
+        
+        // Queue email
+        if (student.email && settings?.appsScriptUrl) {
+          emailsToSend.push({
+            url: settings.appsScriptUrl,
+            payload: {
+              action: 'sendApprovalEmail',
+              email: student.email,
+              fullName: student.fullName,
+              courseName: student.courseName,
+              welcomeMessage: settings.welcomeMessage || '',
+              classLink: settings.classLink || ''
+            }
+          });
+        }
+      }
+    }
+
+    if (matchCount > 0) {
+      await batch.commit();
+      console.log(`[Auto-Verification] Complete. Successfully matched and approved ${matchCount} students.`);
+      
+      // Send emails asynchronously
+      for (const emailData of emailsToSend) {
+        try {
+          await fetch(emailData.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(emailData.payload)
+          });
+          console.log(`[Auto-Verification] Sent email to ${emailData.payload.email}`);
+        } catch (e) {
+          console.error("[Auto-Verification] Failed to send auto-approval email:", e);
+        }
+      }
+    } else {
+      console.log(`[Auto-Verification] Complete. No new matches found.`);
+    }
+  } catch (error) {
+    console.error("[Auto-Verification] Error:", error);
+  }
+}
 
 async function startServer() {
   const app = express();
@@ -65,6 +195,9 @@ async function startServer() {
         receivedAt: serverTimestamp()
       });
       res.status(200).send({ success: true, message: 'SMS logged successfully', path: docRef.path });
+      
+      // Trigger auto-verification asynchronously
+      runAutoVerification(academyId).catch(console.error);
     } catch (error: any) {
       console.error('Webhook Error:', error);
       res.status(500).send({ error: 'Internal Server Error' });
@@ -99,6 +232,9 @@ async function startServer() {
       });
 
       res.status(200).send({ success: true, message: 'Admission logged successfully', path: docRef.path });
+      
+      // Trigger auto-verification asynchronously
+      runAutoVerification(academyId).catch(console.error);
     } catch (error: any) {
       console.error('Admission Webhook Error:', error);
       res.status(500).send({ error: 'Internal Server Error' });

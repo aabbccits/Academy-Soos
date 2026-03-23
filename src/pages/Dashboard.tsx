@@ -285,11 +285,25 @@ export default function Dashboard() {
 
       const sanitize = (str: string) => str.replace(/[\s\-,]/g, '').toLowerCase();
 
+      // Get all approved students to check for duplicate transaction IDs
+      const approvedTIDs = new Set<string>();
+      approvedStudents.forEach(student => {
+        if (student.transactionId) {
+          approvedTIDs.add(sanitize(student.transactionId));
+        }
+      });
+
       const unclaimedLogs = [...smsLogs.filter(log => log.status === 'Unclaimed')];
 
       for (const student of pendingStudents) {
         const sanitizedTID = sanitize(student.transactionId || '');
         if (!sanitizedTID) continue;
+
+        // CRITICAL SECURITY CHECK: Ensure this transaction ID hasn't been used by an already approved student
+        if (approvedTIDs.has(sanitizedTID)) {
+          console.log(`Transaction ID ${sanitizedTID} already used. Skipping student ${student.fullName}.`);
+          continue;
+        }
 
         const matchedLogIndex = unclaimedLogs.findIndex(log => sanitize(log.messageBody).includes(sanitizedTID));
 
@@ -307,6 +321,9 @@ export default function Dashboard() {
             approvedAt: serverTimestamp(),
             matchedLogId: matchedLog.id
           });
+
+          // Add to set to prevent duplicate approvals in the same run
+          approvedTIDs.add(sanitizedTID);
 
           // 2. Delete from Pending_Students
           const pendingRef = doc(db, 'Academies', currentUser!.uid, 'Pending_Students', student.id!);
