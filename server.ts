@@ -237,9 +237,9 @@ async function startServer() {
         console.log(`[Webhook Processing] Sender: ${sender}`);
         console.log(`[Webhook Processing] Message: ${messageBody}`);
 
-        const sanitize = (str: string) => str.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-        const sanitizedMessage = sanitize(messageBody);
-        console.log(`[Webhook Processing] Sanitized Message: ${sanitizedMessage}`);
+        const getOnlyDigits = (str: string) => (str || "").toString().replace(/\D/g, "");
+        const sanitizedMessage = getOnlyDigits(messageBody);
+        console.log(`[Webhook Processing] Sanitized Message (Digits Only): ${sanitizedMessage}`);
 
         // --- DUPLICATE CHECK 1: EXACT SMS MATCH ---
         const logsRef = collection(db, 'Academies', academyId, 'Bank_SMS_Logs');
@@ -269,7 +269,7 @@ async function startServer() {
 
         for (const appDoc of approvedSnapshot.docs) {
           const appData = appDoc.data();
-          const appTID = sanitize(appData.transactionId || '');
+          const appTID = getOnlyDigits(appData.transactionId || '');
           if (appTID && sanitizedMessage.includes(appTID)) {
             isDuplicateTID = true;
             duplicateOfName = appData.fullName || 'Unknown Student';
@@ -300,7 +300,7 @@ async function startServer() {
 
         for (const docSnap of pendingSnapshot.docs) {
           const student = docSnap.data();
-          const studentTID = sanitize(student.transactionId || '');
+          const studentTID = getOnlyDigits(student.transactionId || '');
           
           if (studentTID && sanitizedMessage.includes(studentTID)) {
             console.log(`[Webhook Match] Confirmed! Found unique match with TID: ${student.transactionId}`);
@@ -442,7 +442,8 @@ async function startServer() {
       console.log(`[Student Apply] Name: ${name}, TID: ${transactionId}`);
 
       // 1. SANITIZE TID
-      const sanitizedTID = transactionId.toLowerCase().replace(/[\s\-]/g, '');
+      const getOnlyDigits = (str: string) => (str || "").toString().replace(/\D/g, "");
+      const sanitizedTID = getOnlyDigits(transactionId);
 
       const studentData = {
         name: name.trim(),
@@ -485,11 +486,11 @@ async function startServer() {
 
       for (const docSnap of smsSnapshot.docs) {
         const logData = docSnap.data();
-        const msgBody = (logData.messageBody || '').toLowerCase().replace(/[\s\-]/g, '');
+        const msgBody = getOnlyDigits(logData.messageBody || '');
         
         console.log(`\n[Student Apply] --- Checking Log ID: ${docSnap.id} ---`);
         console.log(`[Student Apply] Original Msg: ${logData.messageBody}`);
-        console.log(`[Student Apply] Sanitized Msg: ${msgBody}`);
+        console.log(`[Student Apply] Sanitized Msg (Digits Only): ${msgBody}`);
         console.log(`[Student Apply] Looking for TID: ${sanitizedTID}`);
         
         if (msgBody.includes(sanitizedTID)) {
