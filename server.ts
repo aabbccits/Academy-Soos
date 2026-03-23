@@ -169,143 +169,199 @@ async function startServer() {
     }
 
     try {
-      console.log('--- WEBHOOK RECEIVED ---');
+      console.log('\n=============================================');
+      console.log('--- SMS WEBHOOK RECEIVED ---');
       console.log('Method:', req.method);
-      console.log('Body:', req.body);
+      console.log('FULL QUERY:', JSON.stringify(req.query, null, 2));
       
-      const academyId = req.body.academyId || req.query.academyId;
-      const sender = req.body.sender || req.query.sender || req.body.title || req.query.title || req.body.from || req.query.from || 'Unknown';
-      const keyword = req.body.keyword || req.query.keyword || '';
-      const rawMessage = req.body.messageBody || req.query.messageBody || req.body.text || req.query.text || req.body.content || req.query.content || req.body.message || req.query.message;
-      
-      const messageBody = keyword ? `[${keyword}] ${rawMessage}` : rawMessage;
-
-      if (!academyId || !messageBody) {
-        console.log('Webhook SMS: Missing data', { academyId, messageBody });
-        return res.status(400).send({ error: 'Missing academyId or messageBody' });
+      // The Android app might be sending raw text instead of JSON.
+      // Let's log the raw body if it's not a parsed object.
+      if (Buffer.isBuffer(req.body)) {
+         console.log("RAW BODY (Buffer):", req.body.toString('utf8'));
+      } else if (typeof req.body === 'string') {
+         console.log("RAW BODY (String):", req.body);
+      } else {
+         console.log("RAW BODY (JSON):", JSON.stringify(req.body, null, 2));
       }
-
-      const sanitize = (str: string) => str.replace(/[\s\-,]/g, '').toLowerCase();
-      const sanitizedMessage = sanitize(messageBody);
-
-      // 1. Fetch all pending students
-      const pendingRef = collection(db, 'Academies', academyId, 'Pending_Students');
-      const pendingSnapshot = await getDocs(pendingRef);
       
-      let matchedStudent: any = null;
-      let matchedStudentDoc: any = null;
+      // 1. Academy ID Query Parameter (Prioritize URL query)
+      let academyId = req.query.academyId || req.query.id || (req.body && (req.body.academyId || req.body.id));
+      
+      // 2. Flexible Message Extraction
+      let smsText = '';
+      let sender = 'Unknown';
+      
+      if (typeof req.body === 'string' || Buffer.isBuffer(req.body)) {
+          // If the app just sends the raw SMS text as the body
+          smsText = req.body.toString('utf8');
+      } else if (req.body && typeof req.body === 'object') {
+          // Aggressive extraction: loop through all keys to catch spaces or weird casing
+          for (const key in req.body) {
+              const cleanKey = key.toLowerCase().trim();
+              if (['messagebody', 'message', 'text', 'body', 'sms', 'content', 'raw'].includes(cleanKey)) {
+                  smsText = req.body[key];
+              }
+              if (['sender', 'title', 'from', 'source', 'origin'].includes(cleanKey)) {
+                  sender = req.body[key];
+              }
+              if (['academyid', 'id', 'academy'].includes(cleanKey) && !academyId) {
+                  academyId = req.body[key];
+              }
+          }
+      }
+      
+      // Fallback to query parameters if body is empty
+      if (!smsText && req.query) {
+          for (const key in req.query) {
+              const cleanKey = key.toLowerCase().trim();
+              if (['messagebody', 'message', 'text', 'sms', 'body', 'content'].includes(cleanKey)) {
+                  smsText = req.query[key] as string;
+              }
+          }
+      }
+      if (sender === 'Unknown' && req.query) {
+          for (const key in req.query) {
+              const cleanKey = key.toLowerCase().trim();
+              if (['sender', 'title', 'from', 'source'].includes(cleanKey)) {
+                  sender = req.query[key] as string;
+              }
+          }
+      }
+                         
+      const keyword = (req.body && req.body.keyword) || req.query.keyword || '';
+      const messageBody = keyword ? `[${keyword}] ${smsText}` : smsText;
 
-      // 2. Check if the SMS contains any pending student's TID
-      for (const docSnap of pendingSnapshot.docs) {
-        const student = docSnap.data();
-        const studentTID = sanitize(student.transactionId || '');
+      // 3. Relax Validation: Do not return early. Just wrap Firestore logic.
+      if (academyId && messageBody && messageBody.trim() !== '') {
+        console.log(`[Webhook Processing] Academy: ${academyId}`);
+        console.log(`[Webhook Processing] Sender: ${sender}`);
+        console.log(`[Webhook Processing] Message: ${messageBody}`);
+
+        const sanitize = (str: string) => str.replace(/[\s\-,]/g, '').toLowerCase();
+        const sanitizedMessage = sanitize(messageBody);
+        console.log(`[Webhook Processing] Sanitized Message: ${sanitizedMessage}`);
+
+        // 1. Fetch all pending students
+        console.log(`[Webhook Query] Fetching Pending_Students for academy: ${academyId}`);
+        const pendingRef = collection(db, 'Academies', academyId, 'Pending_Students');
+        const pendingSnapshot = await getDocs(pendingRef);
+        console.log(`[Webhook Query] Found ${pendingSnapshot.size} pending students`);
         
-        if (studentTID && sanitizedMessage.includes(studentTID)) {
-          // Check if this TID is already in Approved_Students to prevent duplicates
-          const approvedRef = collection(db, 'Academies', academyId, 'Approved_Students');
-          const approvedSnapshot = await getDocs(approvedRef);
-          let alreadyApproved = false;
+        let matchedStudent: any = null;
+        let matchedStudentDoc: any = null;
+
+        // 2. Check if the SMS contains any pending student's TID
+        for (const docSnap of pendingSnapshot.docs) {
+          const student = docSnap.data();
+          const studentTID = sanitize(student.transactionId || '');
           
-          approvedSnapshot.forEach(appDoc => {
-            const appData = appDoc.data();
-            if (sanitize(appData.transactionId || '') === studentTID) {
-              alreadyApproved = true;
+          if (studentTID && sanitizedMessage.includes(studentTID)) {
+            console.log(`[Webhook Match] Found potential match with TID: ${student.transactionId} (Sanitized: ${studentTID})`);
+            
+            // Check if this TID is already in Approved_Students to prevent duplicates
+            console.log(`[Webhook Query] Checking Approved_Students for duplicate TID...`);
+            const approvedRef = collection(db, 'Academies', academyId, 'Approved_Students');
+            const approvedSnapshot = await getDocs(approvedRef);
+            let alreadyApproved = false;
+            
+            approvedSnapshot.forEach(appDoc => {
+              const appData = appDoc.data();
+              if (sanitize(appData.transactionId || '') === studentTID) {
+                alreadyApproved = true;
+              }
+            });
+
+            if (!alreadyApproved) {
+              console.log(`[Webhook Match] Confirmed! TID ${studentTID} is valid and not a duplicate.`);
+              matchedStudent = student;
+              matchedStudentDoc = docSnap;
+              break; // Found our match
+            } else {
+              console.warn(`[Webhook Match] Rejected! TID ${studentTID} is already used by an approved student.`);
             }
+          }
+        }
+
+        const logsRef = collection(db, 'Academies', academyId, 'Bank_SMS_Logs');
+        const batch = writeBatch(db);
+
+        if (matchedStudent) {
+          console.log(`[Webhook Action] Auto-Approving student: ${matchedStudent.fullName}`);
+          
+          // 1. Save SMS as Claimed
+          const smsDocRef = doc(logsRef);
+          batch.set(smsDocRef, {
+            sender: sender || 'Unknown',
+            messageBody: messageBody,
+            status: `Claimed by ${matchedStudent.fullName}`,
+            receivedAt: serverTimestamp()
           });
 
-          if (!alreadyApproved) {
-            matchedStudent = student;
-            matchedStudentDoc = docSnap;
-            break; // Found our match
-          }
-        }
-      }
+          // 2. Move student to Approved_Students
+          const admissionId = `ADM-${Math.floor(1000 + Math.random() * 9000)}`;
+          const approvedRef = doc(collection(db, 'Academies', academyId, 'Approved_Students'));
+          batch.set(approvedRef, {
+            ...matchedStudent,
+            status: 'Approved',
+            admissionId,
+            approvedAt: serverTimestamp(),
+            matchedLogId: smsDocRef.id
+          });
 
-      const logsRef = collection(db, 'Academies', academyId, 'Bank_SMS_Logs');
-      const batch = writeBatch(db);
+          // 3. Delete from Pending_Students
+          batch.delete(matchedStudentDoc.ref);
 
-      if (matchedStudent) {
-        console.log(`[Webhook Auto-Approve] Match found for TID: ${matchedStudent.transactionId}`);
-        
-        // 1. Save SMS as Claimed
-        const smsDocRef = doc(logsRef);
-        batch.set(smsDocRef, {
-          sender: sender || 'Unknown',
-          messageBody: messageBody,
-          status: `Claimed by ${matchedStudent.fullName}`,
-          receivedAt: serverTimestamp()
-        });
+          await batch.commit();
+          console.log(`[Webhook Success] Successfully committed batch for ${matchedStudent.fullName}`);
 
-        // 2. Move student to Approved_Students
-        const admissionId = `ADM-${Math.floor(1000 + Math.random() * 9000)}`;
-        const approvedRef = doc(collection(db, 'Academies', academyId, 'Approved_Students'));
-        batch.set(approvedRef, {
-          ...matchedStudent,
-          status: 'Approved',
-          admissionId,
-          approvedAt: serverTimestamp(),
-          matchedLogId: smsDocRef.id
-        });
-
-        // 3. Delete from Pending_Students
-        batch.delete(matchedStudentDoc.ref);
-
-        await batch.commit();
-        console.log(`[Webhook Auto-Approve] Successfully approved ${matchedStudent.fullName}`);
-        
-        res.status(200).send({ 
-          success: true, 
-          message: 'SMS logged and student auto-approved successfully', 
-          path: smsDocRef.path,
-          autoApproved: true,
-          studentName: matchedStudent.fullName
-        });
-
-        // Try to send email asynchronously
-        try {
-          const settingsRef = doc(db, 'Academies', academyId, 'Settings', 'General');
-          const settingsSnap = await getDoc(settingsRef);
-          if (settingsSnap.exists()) {
-            const settings = settingsSnap.data();
-            if (matchedStudent.email && settings.appsScriptUrl) {
-              fetch(settings.appsScriptUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  action: 'sendApprovalEmail',
-                  email: matchedStudent.email,
-                  fullName: matchedStudent.fullName,
-                  courseName: matchedStudent.courseName,
-                  welcomeMessage: settings.welcomeMessage || '',
-                  classLink: settings.classLink || ''
-                })
-              }).catch(e => console.error("Email send failed:", e));
+          // Try to send email asynchronously
+          try {
+            const settingsRef = doc(db, 'Academies', academyId, 'Settings', 'General');
+            const settingsSnap = await getDoc(settingsRef);
+            if (settingsSnap.exists()) {
+              const settings = settingsSnap.data();
+              if (matchedStudent.email && settings.appsScriptUrl) {
+                fetch(settings.appsScriptUrl, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    action: 'sendApprovalEmail',
+                    email: matchedStudent.email,
+                    fullName: matchedStudent.fullName,
+                    courseName: matchedStudent.courseName,
+                    welcomeMessage: settings.welcomeMessage || '',
+                    classLink: settings.classLink || ''
+                  })
+                }).catch(e => console.error("[Webhook Email Error] Failed to send email:", e));
+              }
             }
+          } catch (e) {
+            console.error("[Webhook Settings Error] Error fetching settings for email:", e);
           }
-        } catch (e) {
-          console.error("Error fetching settings for email:", e);
-        }
 
+        } else {
+          // No match found, save as Unclaimed
+          console.log(`[Webhook Action] No match found. Saving SMS as Unclaimed.`);
+          await addDoc(logsRef, {
+            sender: sender || 'Unknown',
+            messageBody: messageBody,
+            status: 'Unclaimed',
+            receivedAt: serverTimestamp()
+          });
+        }
       } else {
-        // No match found, save as Unclaimed
-        console.log(`[Webhook Auto-Approve] No match found. Saving as Unclaimed.`);
-        const smsDocRef = await addDoc(logsRef, {
-          sender: sender || 'Unknown',
-          messageBody: messageBody,
-          status: 'Unclaimed',
-          receivedAt: serverTimestamp()
-        });
-        
-        res.status(200).send({ 
-          success: true, 
-          message: 'SMS logged as Unclaimed', 
-          path: smsDocRef.path,
-          autoApproved: false
-        });
+        console.log("[Webhook Warning] Missing academyId or messageBody. Skipping Firestore logic.");
       }
+
+      console.log('=============================================\n');
+      // 4. ALWAYS RETURN 200 OK
+      return res.status(200).json({ success: true });
     } catch (error: any) {
-      console.error('Webhook Error:', error);
-      res.status(500).send({ error: 'Internal Server Error' });
+      console.error('\n[Webhook FATAL Error]:', error);
+      console.error('Stack trace:', error.stack);
+      console.log('=============================================\n');
+      // ALWAYS RETURN 200 OK even on error to prevent Android app from crashing
+      return res.status(200).json({ success: true, error: error.message });
     }
   });
 
