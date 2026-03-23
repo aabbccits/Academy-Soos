@@ -441,9 +441,10 @@ async function startServer() {
       console.log(`\n[Student Apply] New application for Academy: ${academyId}`);
       console.log(`[Student Apply] Name: ${name}, TID: ${transactionId}`);
 
-      // 1. SANITIZE TID
+      // 1. PREPARATION: SANITIZE TID
       const getOnlyDigits = (str: string) => (str || "").toString().replace(/\D/g, "");
-      const sanitizedTID = getOnlyDigits(transactionId);
+      const studentTidDigits = getOnlyDigits(transactionId);
+      console.log(`[Student Apply] Sanitized TID (Digits Only): ${studentTidDigits}`);
 
       const studentData = {
         name: name.trim(),
@@ -452,31 +453,65 @@ async function startServer() {
         whatsappNumber: whatsappNumber.trim(),
         courseName: courseName.trim(),
         feeAmount: Number(feeAmount) || 0,
-        transactionId: sanitizedTID,
+        transactionId: studentTidDigits,
         appliedAt: serverTimestamp()
       };
 
-      // STEP 1: CHECK APPROVED STUDENTS (Duplicate Prevention)
+      // STEP 1: CHECK ALREADY APPROVED STUDENTS (Duplicate Prevention)
+      console.log(`[Student Apply] STEP 1: Checking Approved_Students for duplicate TID...`);
       const approvedRef = collection(db, 'Academies', academyId, 'Approved_Students');
-      const approvedQuery = query(approvedRef, where('transactionId', '==', sanitizedTID));
-      const approvedSnapshot = await getDocs(approvedQuery);
+      const approvedSnapshot = await getDocs(approvedRef);
+      
+      let isAlreadyApproved = false;
+      for (const docSnap of approvedSnapshot.docs) {
+        const appData = docSnap.data();
+        const appTidDigits = getOnlyDigits(appData.transactionId || '');
+        if (appTidDigits && appTidDigits === studentTidDigits) {
+          isAlreadyApproved = true;
+          break;
+        }
+      }
 
-      if (!approvedSnapshot.empty) {
-        console.warn(`[Student Apply] Rejected! TID ${sanitizedTID} is already used.`);
-        
-        // Save to Pending_Students with status "Duplicate_TID"
+      if (isAlreadyApproved) {
+        console.warn(`[Student Apply] Rejected! TID ${studentTidDigits} is already used by an Approved student.`);
         const pendingRef = collection(db, 'Academies', academyId, 'Pending_Students');
         await addDoc(pendingRef, {
           ...studentData,
-          status: 'Duplicate_TID'
+          status: 'Duplicate_TID (Already Approved)'
         });
-
-        return res.status(200).json({ success: true, message: "Application saved as Pending (Duplicate TID)" });
+        return res.status(200).json({ success: true, message: "Application saved as Pending (Already Approved TID)" });
       }
 
-      // STEP 2: CHECK UNCLAIMED SMS LOGS (Auto-Approval)
-      console.log(`[Student Apply] Fetching Unclaimed SMS logs for academy: ${academyId}`);
+      // STEP 2: CHECK ALREADY CLAIMED SMS LOGS
+      console.log(`[Student Apply] STEP 2: Checking Bank_SMS_Logs for already Claimed SMS...`);
       const logsRef = collection(db, 'Academies', academyId, 'Bank_SMS_Logs');
+      const logsSnapshot = await getDocs(logsRef);
+      
+      let isAlreadyClaimed = false;
+      for (const docSnap of logsSnapshot.docs) {
+        const logData = docSnap.data();
+        const status = logData.status || '';
+        if (status.startsWith('Claimed')) {
+          const msgBodyDigits = getOnlyDigits(logData.messageBody || '');
+          if (msgBodyDigits && msgBodyDigits.includes(studentTidDigits)) {
+            isAlreadyClaimed = true;
+            break;
+          }
+        }
+      }
+
+      if (isAlreadyClaimed) {
+        console.warn(`[Student Apply] Rejected! TID ${studentTidDigits} is already found in a Claimed SMS log.`);
+        const pendingRef = collection(db, 'Academies', academyId, 'Pending_Students');
+        await addDoc(pendingRef, {
+          ...studentData,
+          status: 'Duplicate_TID (Already Claimed)'
+        });
+        return res.status(200).json({ success: true, message: "Application saved as Pending (Already Claimed SMS)" });
+      }
+
+      // STEP 3: SEARCH UNCLAIMED SMS & AUTO-APPROVE
+      console.log(`[Student Apply] STEP 3: Fetching Unclaimed SMS logs for auto-approval...`);
       const unclaimedQuery = query(logsRef, where('status', '==', 'Unclaimed'));
       const smsSnapshot = await getDocs(unclaimedQuery);
       
@@ -486,14 +521,14 @@ async function startServer() {
 
       for (const docSnap of smsSnapshot.docs) {
         const logData = docSnap.data();
-        const msgBody = getOnlyDigits(logData.messageBody || '');
+        const msgBodyDigits = getOnlyDigits(logData.messageBody || '');
         
         console.log(`\n[Student Apply] --- Checking Log ID: ${docSnap.id} ---`);
         console.log(`[Student Apply] Original Msg: ${logData.messageBody}`);
-        console.log(`[Student Apply] Sanitized Msg (Digits Only): ${msgBody}`);
-        console.log(`[Student Apply] Looking for TID: ${sanitizedTID}`);
+        console.log(`[Student Apply] Sanitized Msg (Digits Only): ${msgBodyDigits}`);
+        console.log(`[Student Apply] Looking for TID: ${studentTidDigits}`);
         
-        if (msgBody.includes(sanitizedTID)) {
+        if (msgBodyDigits.includes(studentTidDigits)) {
           console.log(`[Student Apply] >>> MATCH FOUND! <<<`);
           matchedLogDoc = docSnap;
           break;
@@ -507,9 +542,9 @@ async function startServer() {
         console.log(`[Student Apply] Match found in Unclaimed SMS! Auto-Approving.`);
         const batch = writeBatch(db);
         
-        // a) Update SMS log status to "Claimed"
+        // a) Update SMS log status to "Claimed by [Student Name]"
         batch.update(matchedLogDoc.ref, {
-          status: 'Claimed'
+          status: `Claimed by ${studentData.name}`
         });
 
         // b) Save student directly to Approved_Students with status "Approved"
@@ -555,8 +590,8 @@ async function startServer() {
         return res.status(200).json({ success: true, message: "Auto-Approved successfully!" });
       }
 
-      // STEP 3: DEFAULT PENDING (No Match)
-      console.log(`[Student Apply] No matching SMS found. Saving as Pending.`);
+      // FINAL FALLBACK: DEFAULT PENDING (No Match)
+      console.log(`[Student Apply] FINAL FALLBACK: No matching SMS found. Saving as Pending.`);
       const pendingRef = collection(db, 'Academies', academyId, 'Pending_Students');
       await addDoc(pendingRef, {
         ...studentData,

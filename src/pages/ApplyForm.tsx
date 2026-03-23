@@ -69,30 +69,6 @@ export default function ApplyForm() {
     fetchData();
   }, [academyId]);
 
-  const sanitizeWhatsApp = (number: string) => {
-    // Remove all spaces, dashes, and brackets
-    let cleaned = number.replace(/[\s\-\(\)]/g, '');
-    
-    if (cleaned.startsWith('03')) {
-      // Replace leading 0 with +92
-      cleaned = '+92' + cleaned.substring(1);
-    } else if (cleaned.startsWith('92')) {
-      // Prepend +
-      cleaned = '+' + cleaned;
-    } else if (!cleaned.startsWith('+92') && cleaned.length > 0) {
-      // If it doesn't start with +92 and isn't empty, we might just leave it or prepend +92 depending on rules.
-      // The prompt says: "If it already starts with +92, keep it as is."
-      // We will assume other formats are kept as is.
-    }
-    
-    return cleaned;
-  };
-
-  const sanitizeTID = (tid: string) => {
-    // Remove all non-alphanumeric characters and convert to lowercase
-    return tid.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!academyId) return;
@@ -105,25 +81,20 @@ export default function ApplyForm() {
     setError('');
 
     try {
-      const sanitizedWhatsApp = sanitizeWhatsApp(formData.whatsappNumber);
-      const sanitizedTID = sanitizeTID(formData.transactionId);
-
-      const payload = {
-        academyId,
-        name: formData.name.trim(),
-        email: formData.email.trim(),
-        whatsappNumber: sanitizedWhatsApp,
-        courseName: formData.courseName,
-        feeAmount: Number(formData.feeAmount),
-        transactionId: sanitizedTID
-      };
-
-      const response = await fetch('https://academysoos-knwnig6h.b4a.run/api/student/apply', {
+      const response = await fetch('https://academysoos-lig1pdgy.b4a.run/api/student/apply', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({
+          academyId,
+          name: formData.name,
+          email: formData.email,
+          whatsappNumber: formData.whatsappNumber,
+          courseName: formData.courseName,
+          feeAmount: formData.feeAmount,
+          transactionId: formData.transactionId
+        })
       });
 
       const result = await response.json();
