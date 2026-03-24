@@ -439,13 +439,11 @@ async function startServer() {
         return res.status(400).json({ error: 'Missing required fields' });
       }
 
-      console.log(`\n[Student Apply] New application for Academy: ${academyId}`);
-      console.log(`[Student Apply] Name: ${name}, TID: ${transactionId}`);
-
-      // 1. PREPARATION: SANITIZE TID
       const getOnlyDigits = (str: string) => (str || "").toString().replace(/\D/g, "");
       const studentTidDigits = getOnlyDigits(transactionId);
-      console.log(`[Student Apply] Sanitized TID (Digits Only): ${studentTidDigits}`);
+      
+      console.log(`\n[Student Apply] Processing application for Academy: ${academyId}`);
+      console.log(`[Student Apply] Name: ${name}, TID: ${transactionId} (Digits: ${studentTidDigits})`);
 
       const studentData = {
         name: name.trim(),
@@ -458,8 +456,8 @@ async function startServer() {
         appliedAt: serverTimestamp()
       };
 
-      // STEP 1: CHECK ALREADY APPROVED STUDENTS (Duplicate Prevention)
-      console.log(`[Student Apply] STEP 1: Checking Approved_Students for duplicate TID...`);
+      // --- STEP 1: CHECK APPROVED_STUDENTS (Duplicate Prevention) ---
+      console.log(`[Student Apply] Step 1: Checking Approved_Students...`);
       const approvedRef = collection(db, 'Academies', academyId, 'Approved_Students');
       const approvedSnapshot = await getDocs(approvedRef);
       
@@ -474,17 +472,17 @@ async function startServer() {
       }
 
       if (isAlreadyApproved) {
-        console.warn(`[Student Apply] Rejected! TID ${studentTidDigits} is already used by an Approved student.`);
+        console.warn(`[Student Apply] Match found in Approved_Students. Saving as Pending Duplicate.`);
         const pendingRef = collection(db, 'Academies', academyId, 'Pending_Students');
         await addDoc(pendingRef, {
           ...studentData,
           status: 'Duplicate_TID (Already Approved)'
         });
-        return res.status(200).json({ success: true, message: "Application saved as Pending (Already Approved TID)" });
+        return res.status(200).json({ success: true, message: "TID already approved. Saved as Pending for review." });
       }
 
-      // STEP 2: CHECK ALREADY CLAIMED SMS LOGS
-      console.log(`[Student Apply] STEP 2: Checking Bank_SMS_Logs for already Claimed SMS...`);
+      // --- STEP 2: CHECK BANK_SMS_LOGS (Already Claimed) ---
+      console.log(`[Student Apply] Step 2: Checking Bank_SMS_Logs for already Claimed SMS...`);
       const logsRef = collection(db, 'Academies', academyId, 'Bank_SMS_Logs');
       const logsSnapshot = await getDocs(logsRef);
       
@@ -502,56 +500,42 @@ async function startServer() {
       }
 
       if (isAlreadyClaimed) {
-        console.warn(`[Student Apply] Rejected! TID ${studentTidDigits} is already found in a Claimed SMS log.`);
+        console.warn(`[Student Apply] Match found in Claimed SMS logs. Saving as Pending Duplicate.`);
         const pendingRef = collection(db, 'Academies', academyId, 'Pending_Students');
         await addDoc(pendingRef, {
           ...studentData,
           status: 'Duplicate_TID (Already Claimed)'
         });
-        return res.status(200).json({ success: true, message: "Application saved as Pending (Already Claimed SMS)" });
+        return res.status(200).json({ success: true, message: "TID already claimed. Saved as Pending for review." });
       }
 
-      // STEP 3: SEARCH UNCLAIMED SMS & AUTO-APPROVE
-      console.log(`[Student Apply] STEP 3: Fetching Unclaimed SMS logs for auto-approval...`);
+      // --- STEP 3: CHECK UNCLAIMED SMS (Auto-Approval) ---
+      console.log(`[Student Apply] Step 3: Searching Unclaimed SMS logs for match...`);
       const unclaimedQuery = query(logsRef, where('status', '==', 'Unclaimed'));
       const smsSnapshot = await getDocs(unclaimedQuery);
       
-      console.log(`[Student Apply] Found ${smsSnapshot.size} Unclaimed SMS logs.`);
-
       let matchedLogDoc: any = null;
-
       for (const docSnap of smsSnapshot.docs) {
         const logData = docSnap.data();
         const msgBodyDigits = getOnlyDigits(logData.messageBody || '');
-        
-        console.log(`\n[Student Apply] --- Checking Log ID: ${docSnap.id} ---`);
-        console.log(`[Student Apply] Original Msg: ${logData.messageBody}`);
-        console.log(`[Student Apply] Sanitized Msg (Digits Only): ${msgBodyDigits}`);
-        console.log(`[Student Apply] Looking for TID: ${studentTidDigits}`);
-        
         if (msgBodyDigits.includes(studentTidDigits)) {
-          console.log(`[Student Apply] >>> MATCH FOUND! <<<`);
           matchedLogDoc = docSnap;
           break;
-        } else {
-          console.log(`[Student Apply] No match for this log.`);
         }
       }
 
       if (matchedLogDoc) {
-        // MATCH FOUND
-        console.log(`[Student Apply] Match found in Unclaimed SMS! Auto-Approving.`);
+        console.log(`[Student Apply] >>> MATCH FOUND IN UNCLAIMED SMS! AUTO-APPROVING <<<`);
         const batch = writeBatch(db);
         
-        // a) Update SMS log status to "Claimed by [Student Name]"
+        // Update SMS log
         batch.update(matchedLogDoc.ref, {
           status: `Claimed by ${studentData.name}`
         });
 
-        // b) Save student directly to Approved_Students with status "Approved"
+        // Create Approved Student
         const admissionId = `ADM-${Math.floor(1000 + Math.random() * 9000)}`;
         const newApprovedRef = doc(collection(db, 'Academies', academyId, 'Approved_Students'));
-        
         batch.set(newApprovedRef, {
           ...studentData,
           status: 'Approved',
@@ -562,7 +546,7 @@ async function startServer() {
 
         await batch.commit();
 
-        // Try to send email asynchronously
+        // Send Email
         try {
           const settingsRef = doc(db, 'Academies', academyId, 'Settings', 'General');
           const settingsSnap = await getDoc(settingsRef);
@@ -580,26 +564,25 @@ async function startServer() {
                   welcomeMessage: settings.welcomeMessage || '',
                   classLink: settings.classLink || ''
                 })
-              }).catch(e => console.error("[Student Apply Email Error] Failed to send email:", e));
+              }).catch(e => console.error("[Email Error]", e));
             }
           }
         } catch (e) {
-          console.error("[Student Apply Settings Error] Error fetching settings for email:", e);
+          console.error("[Settings Error]", e);
         }
 
-        // c) Return 200 OK
         return res.status(200).json({ success: true, message: "Auto-Approved successfully!" });
       }
 
-      // FINAL FALLBACK: DEFAULT PENDING (No Match)
-      console.log(`[Student Apply] FINAL FALLBACK: No matching SMS found. Saving as Pending.`);
+      // --- STEP 4: FINAL FALLBACK (Save as Pending) ---
+      console.log(`[Student Apply] Step 4: No match found. Saving as Pending.`);
       const pendingRef = collection(db, 'Academies', academyId, 'Pending_Students');
       await addDoc(pendingRef, {
         ...studentData,
         status: 'Pending'
       });
 
-      return res.status(200).json({ success: true, message: "Application submitted as Pending." });
+      return res.status(200).json({ success: true, message: "Application submitted. Waiting for payment verification." });
 
     } catch (error: any) {
       console.error('\n[Student Apply FATAL Error]:', error);
